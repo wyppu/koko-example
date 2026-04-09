@@ -1,0 +1,2 @@
+---
+user_password: "{{ lookup('env', 'USER_PASSWD') }}"

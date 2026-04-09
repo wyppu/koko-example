@@ -1,0 +1,763 @@
+## docker compose --profile dev --env-file /bkp/docker/envs-dev -f ~/koko/docker/apps/docker-compose.yaml up -d
+## docker compose --profile prod --env-file /bkp/docker/envs -f ~/koko/docker/apps/docker-compose.yaml up -d
+
+name: apps
+volumes:
+  transcode_plex:
+    driver: local
+  prometheus_data:
+    driver: local
+  alertmanager_data:
+    driver: local
+  ollama:
+    driver: local
+  open-webui:
+    driver: local
+  n8n_data:
+    driver: local
+
+networks:
+  qbittorrent:
+    driver: bridge
+  gitea:
+    driver: bridge
+  uptime-kuma:
+    driver: bridge
+  koko-dashboard-ui:
+    driver: bridge
+  koko-dashboard-api:
+    driver: bridge
+  vaultwarden:
+    driver: bridge
+  homeassistant:
+    driver: bridge
+  monitoring:
+    driver: bridge
+  iperf3:
+    driver: bridge
+  test:
+    driver: bridge
+  ollama:
+    driver: bridge
+  portainer:
+    driver: bridge
+  n8n:
+    driver: bridge
+  your-spotify:
+    driver: bridge
+  openclaw:
+    driver: bridge
+
+services:
+  ### APPS ###
+  qbittorrent-vpn:
+    profiles: [prod]
+    image: binhex/arch-qbittorrentvpn
+    container_name: qbittorrent-vpn
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    environment:
+      - VPN_ENABLED=yes
+      - VPN_USER=${QBIT_VPN_USER}+pmp
+      - VPN_PASS=${QBIT_VPN_PASS}
+      - VPN_PROV=protonvpn
+      - VPN_CLIENT=wireguard
+      - STRICT_PORT_FORWARD=no
+      - ENABLE_PRIVOXY=no
+      - ENABLE_STARTUP_SCRIPTS=no
+      - LAN_NETWORK=${LAN_NETWORK}
+      - DEBUG=true
+      - PUID=1000
+      - PGID=1000
+    devices:
+      - /dev/net/tun
+    privileged: true
+    volumes:
+      - /bkp/docker/qbittorrentconfig:/config
+      - /downloads/qbittorrent:/data
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - qbittorrent
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.qbittorrent.rule=Host(`qb.${DOMAIN}`)"
+      - "traefik.http.services.qbittorrent.loadbalancer.server.port=8080"
+      - "traefik.http.routers.qbittorrent.entrypoints=websecure"
+      - "traefik.http.routers.qbittorrent.tls.certresolver=cloudflare"
+      - "traefik.http.routers.qbittorrent.middlewares=qbittorrent-whitelist"
+      - "traefik.http.middlewares.qbittorrent-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  plex:
+    profiles: [prod]
+    image: plexinc/pms-docker:latest
+    container_name: plex
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Warsaw
+      - PLEX_CLAIM=${PLEX_CLAIM}
+    volumes:
+      - /bkp/docker/plexconfig:/config
+      - transcode_plex:/transcode
+      - /downloads:/download
+    network_mode: host
+    labels:
+      - "traefik.enable=true" # Actually, it's not working without port (plex.${DOMAIN}:32400) because plex doesn't like reverse proxies
+      - "traefik.http.routers.plex.rule=Host(`plex.${DOMAIN}`)"
+      - "traefik.http.services.plex.loadbalancer.server.port=32400"
+      - "traefik.http.routers.plex.entrypoints=websecure"
+      - "traefik.http.routers.plex.tls.certresolver=cloudflare"
+
+  gitea:
+    profiles: [prod]
+    image: gitea/gitea:latest
+    container_name: gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+    volumes:
+      - /bkp/docker/gitea:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - gitea
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.gitea.rule=Host(`git.${DOMAIN}`)"
+      - "traefik.http.services.gitea.loadbalancer.server.port=3000"
+      - "traefik.http.routers.gitea.entrypoints=websecure"
+      - "traefik.http.routers.gitea.tls.certresolver=cloudflare"
+      - "traefik.http.routers.gitea.middlewares=gitea-whitelist"
+      - "traefik.http.middlewares.gitea-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  koko-web:
+    profiles: [prod]
+    image: matandomuertos/koko-dashboard-web:latest
+    container_name: koko-web
+    restart: unless-stopped
+    volumes:
+      - /bkp/docker/urls.yml:/usr/share/nginx/html/config/urls.yml
+    networks:
+      - koko-dashboard-ui
+      - koko-dashboard-api
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard.rule=Host(`koko.${DOMAIN}`)"
+      - "traefik.http.services.dashboard.loadbalancer.server.port=80"
+      - "traefik.http.routers.dashboard.entrypoints=websecure"
+      - "traefik.http.routers.dashboard.tls.certresolver=cloudflare"
+      - "traefik.http.routers.dashboard.service=dashboard"
+      - "traefik.http.routers.dashboard.middlewares=dashboard-whitelist"
+      - "traefik.http.middlewares.dashboard-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  koko-api:
+    profiles: [prod]
+    image: matandomuertos/koko-dashboard-api:latest
+    container_name: koko-api
+    restart: unless-stopped
+    networks:
+      - koko-dashboard-api
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  vaultwarden:
+    profiles: [prod]
+    image: vaultwarden/server:1.35.4-alpine
+    container_name: vaultwarden
+    restart: unless-stopped
+    environment:
+      - WEBSOCKET_ENABLED=false
+      - SIGNUPS_ALLOWED=false
+    volumes:
+      - /bkp/docker/vaultwarden:/data
+    networks:
+      - vaultwarden
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.vaultwarden.rule=Host(`vw.${DOMAIN}`)"
+      - "traefik.http.services.vaultwarden.loadbalancer.server.port=80"
+      - "traefik.http.routers.vaultwarden.entrypoints=websecure"
+      - "traefik.http.routers.vaultwarden.tls.certresolver=cloudflare"
+      - "traefik.http.routers.vaultwarden.middlewares=vaultwarden-whitelist"
+      - "traefik.http.middlewares.vaultwarden-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  portainer:
+    profiles: [prod, dev]
+    image: portainer/portainer-ce:lts
+    container_name: portainer
+    restart: unless-stopped
+    command: -H unix:///var/run/docker.sock
+    volumes:
+      - /bkp/docker/portainer:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - portainer
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portainer.rule=Host(`portainer.${DOMAIN}`)"
+      - "traefik.http.services.portainer.loadbalancer.server.port=9000"
+      - "traefik.http.routers.portainer.entrypoints=websecure"
+      - "traefik.http.routers.portainer.tls.certresolver=cloudflare"
+      - "traefik.http.routers.portainer.service=portainer"
+      - "traefik.http.routers.portainer.middlewares=portainer-whitelist"
+      - "traefik.http.middlewares.portainer-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+      - "traefik.http.routers.edge.rule=Host(`edge.${DOMAIN}`)"
+      - "traefik.http.services.edge.loadbalancer.server.port=8000"
+      - "traefik.http.routers.edge.entrypoints=websecure"
+      - "traefik.http.routers.edge.tls.certresolver=cloudflare"
+      - "traefik.http.routers.edge.service=edge"
+      - "traefik.http.routers.edge.middlewares=edge-whitelist"
+      - "traefik.http.middlewares.edge-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  homeassistant:
+    profiles: [prod]
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homeassistant
+    restart: unless-stopped
+    environment:
+      DISABLE_JEMALLOC: true
+    expose:
+      - 8123
+    volumes:
+      - /bkp/docker/homeassistant:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+      - /dev/ttyUSB0:/dev/ttyUSB0
+    privileged: true
+    network_mode: host
+    labels:
+      - "traefik.enable=true" # Actually not using Traefik, it's node port in 8123
+      - "traefik.http.routers.homeassistant.rule=Host(`homeassistant.${DOMAIN}`)"
+      - "traefik.http.services.homeassistant.loadbalancer.server.port=8123"
+      - "traefik.http.routers.homeassistant.entrypoints=websecure"
+      - "traefik.http.routers.homeassistant.tls.certresolver=cloudflare"
+
+  timemachine:
+    profiles: [prod]
+    image: mbentley/timemachine:smb
+    container_name: timemachine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TM_USERNAME=${TM_USER}
+      - TM_GROUPNAME=${TM_GROUP}
+      - PASSWORD=${TM_PASS}
+      - TM_UID=1000
+      - TM_GID=1000
+      - SET_PERMISSIONS=false
+      - VOLUME_SIZE_LIMIT=240G
+    volumes:
+      - /bkp/docker/timemachine:/opt/${TM_USER}
+    tmpfs:
+      - /run/samba
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  rclone-mount:
+    profiles: [prod]
+    image: mumiehub/rclone-mount:v1.73.0
+    container_name: rclone-mount
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - "apparmor:unconfined"
+    volumes:
+      - "/bkp/docker/rclone/config:/config"
+      - "/rclone/gdrive:/mnt/mediaefs:shared"
+    devices:
+      - /dev/fuse
+    environment:
+      - "RemotePath=gdrive:"
+      - "MountCommands=--allow-other --allow-non-empty --buffer-size 256M"
+      - "ConfigName=rclone.conf"
+
+  your-spotify-mongo-mongo:
+    profiles: [prod]
+    image: mongo:6.0.26
+    container_name: your-spotify-mongo
+    restart: unless-stopped
+    networks:
+      - your-spotify
+    volumes:
+      - /bkp/docker/your-spotify-mongo:/data/db
+
+  your-spotify:
+    profiles: [prod]
+    image: lscr.io/linuxserver/your_spotify:latest
+    container_name: your-spotify
+    restart: unless-stopped
+    depends_on:
+      - your-spotify-mongo-mongo
+    networks:
+      - your-spotify
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - APP_URL=https://spotify.${DOMAIN}
+      - SPOTIFY_PUBLIC=${SPOTIFY_CLIENT_ID}
+      - SPOTIFY_SECRET=${SPOTIFY_CLIENT_SECRET}
+      - CORS=https://spotify.${DOMAIN}
+      - MONGO_ENDPOINT=mongodb://your-spotify-mongo-mongo:27017/your_spotify
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.spotify.rule=Host(`spotify.${DOMAIN}`)"
+      - "traefik.http.services.spotify.loadbalancer.server.port=80"
+      - "traefik.http.routers.spotify.entrypoints=websecure"
+      - "traefik.http.routers.spotify.tls.certresolver=cloudflare"
+      - "traefik.http.routers.spotify.middlewares=spotify-whitelist"
+      - "traefik.http.middlewares.spotify-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  test:
+    profiles: [prod, dev]
+    image: nginxdemos/hello:latest
+    container_name: test
+    restart: unless-stopped
+    networks:
+      - test
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.test.rule=Host(`test.${DOMAIN}`)"
+      - "traefik.http.services.test.loadbalancer.server.port=80"
+      - "traefik.http.routers.test.entrypoints=websecure"
+      - "traefik.http.routers.test.tls.certresolver=cloudflare"
+      - "traefik.http.routers.test.middlewares=test-whitelist"
+      - "traefik.http.middlewares.test-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  ### Networking ###
+  traefik:
+    profiles: [prod, dev]
+    image: traefik:v3.6.12
+    container_name: traefik
+    restart: always
+    environment:
+      - CF_DNS_API_TOKEN=${TRAEFIK_CF_DNS_API_TOKEN}
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.cloudflare.acme.dnschallenge=true"
+      - "--certificatesResolvers.cloudflare.acme.dnsChallenge.provider=cloudflare"
+      - "--certificatesResolvers.cloudflare.acme.dnsChallenge.delayBeforeCheck=0"
+      - "--certificatesresolvers.cloudflare.acme.dnschallenge.resolvers=${TRAEFIK_RESOLVERS}"
+      - "--certificatesresolvers.cloudflare.acme.storage=/certs/acme.json"
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--entrypoints.web.http.redirections.entrypoint.permanent=true"
+      - "--metrics.prometheus=true"
+      - "--metrics.prometheus.buckets=0.1,0.3,1.2,5.0"
+        #- "--accesslog=true"
+        #- "--accesslog.filePath=/logs/access.log"
+        #- "--accesslog.filters.statuscodes=200,300-308,403,404"
+        #- "--accesslog.filters.retryattempts"
+        #- "--accesslog.filters.minduration=10ms"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /bkp/docker/traefik/certs:/certs
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    networks:
+      - qbittorrent
+      - gitea
+      - uptime-kuma
+      - koko-dashboard-ui
+      - koko-dashboard-api
+      - vaultwarden
+      - homeassistant
+      - monitoring
+      - iperf3
+      - test
+      - ollama
+      - portainer
+      - n8n
+      - your-spotify
+      - openclaw
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.traefik.rule=Host(`tk.${DOMAIN}`)"
+      - "traefik.http.services.traefik.loadbalancer.server.port=8080"
+      - "traefik.http.routers.traefik.entrypoints=websecure"
+      - "traefik.http.routers.traefik.tls.certresolver=cloudflare"
+      - "traefik.http.routers.traefik.middlewares=traefik-whitelist"
+      - "traefik.http.middlewares.traefik-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  # To use it, from client, run: `iperf3 -c koko`
+  iperf3:
+    profiles: [prod, dev]
+    image: networkstatic/iperf3:latest
+    container_name: iperf3
+    restart: unless-stopped
+    networks:
+      - iperf3
+    command: -s
+    ports:
+      - "5201:5201"
+
+  ### Monitoring ###
+  uptime-kuma:
+    profiles: [prod]
+    image: louislam/uptime-kuma:latest
+    container_name: uptime-kuma
+    restart: unless-stopped
+    volumes:
+      - /bkp/docker/uptime-kuma:/app/data
+    networks:
+      - uptime-kuma
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.uptime-kuma.rule=Host(`kuma.${DOMAIN}`)"
+      - "traefik.http.services.uptime-kuma.loadbalancer.server.port=3001"
+      - "traefik.http.routers.uptime-kuma.entrypoints=websecure"
+      - "traefik.http.routers.uptime-kuma.tls.certresolver=cloudflare"
+      - "traefik.http.routers.uptime-kuma.middlewares=uptime-kuma-whitelist"
+      - "traefik.http.middlewares.uptime-kuma-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  prometheus:
+    profiles: [prod]
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.size=8192MB"
+      - "--storage.tsdb.retention.time=30d"
+    volumes:
+      - /bkp/docker/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - monitoring
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.prometheus.rule=Host(`prometheus.${DOMAIN}`)"
+      - "traefik.http.services.prometheus.loadbalancer.server.port=9090"
+      - "traefik.http.routers.prometheus.entrypoints=websecure"
+      - "traefik.http.routers.prometheus.tls.certresolver=cloudflare"
+      - "traefik.http.routers.prometheus.middlewares=prometheus-whitelist"
+      - "traefik.http.middlewares.prometheus-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  alertmanager:
+    profiles: [prod]
+    image: prom/alertmanager:latest
+    container_name: alertmanager
+    restart: unless-stopped
+    command: --config.file=/config/alertmanager.yml
+    volumes:
+      - /bkp/docker/monitoring/alertmanager.yml:/config/alertmanager.yml
+      - alertmanager_data:/data
+    networks:
+      - monitoring
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.alertmanager.rule=Host(`alertmanager.${DOMAIN}`)"
+      - "traefik.http.services.alertmanager.loadbalancer.server.port=9093"
+      - "traefik.http.routers.alertmanager.entrypoints=websecure"
+      - "traefik.http.routers.alertmanager.tls.certresolver=cloudflare"
+      - "traefik.http.routers.alertmanager.middlewares=alertmanager-whitelist"
+      - "traefik.http.middlewares.alertmanager-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  grafana:
+    profiles: [prod]
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD}
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    volumes:
+      - /bkp/docker/monitoring/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yaml
+      - /bkp/docker/monitoring/dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yaml
+      - /bkp/docker/monitoring/dashboards:/var/lib/grafana/dashboards
+    networks:
+      - monitoring
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.${DOMAIN}`)"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+      - "traefik.http.routers.grafana.entrypoints=websecure"
+      - "traefik.http.routers.grafana.tls.certresolver=cloudflare"
+      - "traefik.http.routers.grafana.middlewares=grafana-whitelist"
+      - "traefik.http.middlewares.grafana-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  ### Exporters ###
+  node-exporter:
+    profiles: [prod]
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    restart: unless-stopped
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.rootfs=/rootfs"
+      - "--path.sysfs=/host/sys"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks:
+      - monitoring
+
+  cadvisor:
+    profiles: [prod]
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - monitoring
+
+  # qbittorrent-exporter:
+  #   profiles: [prod]
+  #   image: ghcr.io/esanchezm/prometheus-qbittorrent-exporter:latest
+  #   container_name: qbittorrent-exporter
+  #   restart: unless-stopped
+  #   environment:
+  #     - QBITTORRENT_PORT=8080
+  #     - QBITTORRENT_HOST=qbittorrent-vpn
+  #   depends_on:
+  #     - qbittorrent-vpn
+  #   networks:
+  #     - monitoring
+  #     - qbittorrent
+
+  proxmox-exporter:
+    profiles: [prod]
+    image: prompve/prometheus-pve-exporter:latest
+    container_name: proxmox-exporter
+    restart: unless-stopped
+    volumes:
+      - /bkp/docker/monitoring/proxmox.yml:/etc/prometheus/pve.yml
+    networks:
+      - monitoring
+
+  ### AI ####
+  # ollama:
+  #   profiles: [prod]
+  #   image: ollama/ollama:latest
+  #   container_name: ollama
+  #   restart: unless-stopped
+  #   volumes:
+  #     - ollama:/root/.ollama
+  #   networks:
+  #     - ollama
+  #   labels:
+  #     - "traefik.enable=true"
+  #     - "traefik.http.routers.ollama.rule=Host(`ollama.${DOMAIN}`) || Host(`ollama.pub.${DOMAIN}`)"
+  #     - "traefik.http.services.ollama.loadbalancer.server.port=11434"
+  #     - "traefik.http.routers.ollama.entrypoints=websecure"
+  #     - "traefik.http.routers.ollama.tls.certresolver=cloudflare"
+  #     - "traefik.http.routers.ollama.middlewares=ollama-whitelist"
+  #     - "traefik.http.middlewares.ollama-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  # openwebui:
+  #   profiles: [prod]
+  #   image: ghcr.io/open-webui/open-webui:latest
+  #   container_name: open-webui
+  #   restart: unless-stopped
+  #   volumes:
+  #     - open-webui:/app/backend/data
+  #   networks:
+  #     - ollama
+  #   environment:
+  #     # - "OLLAMA_BASE_URL=http://192.168.0.51:11434" #TEST internal host
+  #     - "OLLAMA_BASE_URL=http://ollama:11434"
+  #   labels:
+  #     - "traefik.enable=true"
+  #     - "traefik.http.routers.openwebui.rule=Host(`open-webui.${DOMAIN}`) || Host(`open-webui.pub.${DOMAIN}`)"
+  #     - "traefik.http.services.openwebui.loadbalancer.server.port=8080"
+  #     - "traefik.http.routers.openwebui.entrypoints=websecure"
+  #     - "traefik.http.routers.openwebui.tls.certresolver=cloudflare"
+  #     - "traefik.http.routers.openwebui.middlewares=openwebui-whitelist"
+  #     - "traefik.http.middlewares.openwebui-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  n8n:
+    profiles: [prod]
+    image: n8nio/n8n:stable
+    container_name: n8n
+    restart: unless-stopped
+    environment:
+      - N8N_HOST=n8.${DOMAIN}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - N8N_RUNNERS_ENABLED=true
+      - NODE_ENV=production
+      - WEBHOOK_URL=https://n8.${DOMAIN}/
+      - GENERIC_TIMEZONE=Europe/Warsaw
+    volumes:
+      - /bkp/docker/n8n:/home/node/.n8n
+    networks:
+      - n8n
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.n8n.rule=Host(`n8.${DOMAIN}`)"
+      - "traefik.http.services.n8n.loadbalancer.server.port=5678"
+      - "traefik.http.routers.n8n.entrypoints=websecure"
+      - "traefik.http.routers.n8n.tls.certresolver=cloudflare"
+      - "traefik.http.routers.n8n.middlewares=n8n-whitelist"
+      - "traefik.http.middlewares.n8n-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  openclaw:
+    profiles: [prod, dev]
+    image: ghcr.io/openclaw/openclaw:2026.4.5
+    container_name: openclaw
+    restart: unless-stopped
+    init: true
+    environment:
+      HOME: /home/node
+      TERM: xterm-256color
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
+      TZ: "Europe/Warsaw"
+    networks:
+      - openclaw
+    volumes:
+      - /bkp/docker/openclaw:/home/node/.openclaw
+      - /bkp/docker/openclaw/workspace:/home/node/.openclaw/workspace
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.openclaw.rule=Host(`openclaw.${DOMAIN}`)"
+      - "traefik.http.services.openclaw.loadbalancer.server.port=18789"
+      - "traefik.http.routers.openclaw.entrypoints=websecure"
+      - "traefik.http.routers.openclaw.tls.certresolver=cloudflare"
+      - "traefik.http.routers.openclaw.middlewares=openclaw-whitelist"
+      - "traefik.http.middlewares.openclaw-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  ###################################################################
+  ### OLD SERVICES ###
+  # qbittorrent:
+  #   profiles: [prod, dev]
+  #   image: lscr.io/linuxserver/qbittorrent:latest
+  #   container_name: qbittorrent
+  #   restart: unless-stopped
+  #   environment:
+  #     - PUID=1000
+  #     - PGID=1000
+  #     - TZ=Europe/Warsaw
+  #     - WEBUI_PORT=8081
+  #   volumes:
+  #     - /bkp/docker/qbittorrentconfig:/config
+  #     - /downloads/qbittorrent:/downloads
+  #   networks:
+  #     - qbittorrent
+  #   labels:
+  #     - "traefik.enable=true"
+  #     - "traefik.http.routers.qbittorrent.rule=Host(`qb.${DOMAIN}`) || Host(`qb.pub.${DOMAIN}`)"
+  #     - "traefik.http.services.qbittorrent.loadbalancer.server.port=8081"
+  #     - "traefik.http.routers.qbittorrent.entrypoints=websecure"
+  #     - "traefik.http.routers.qbittorrent.tls.certresolver=cloudflare"
+  #     - "traefik.http.routers.qbittorrent.middlewares=qbittorrent-whitelist"
+  #     - "traefik.http.middlewares.qbittorrent-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  # cftunnel:
+  #   image: cloudflare/cloudflared:2023.5.1
+  #   container_name: cftunnel
+  #   restart: unless-stopped
+  #   environment:
+  #     - CF_TOKEN=${CF_TOKEN}
+  #   command: tunnel --no-autoupdate run --token $CF_TOKEN
+
+  # pihole:
+  #  image: pihole/pihole:2023.01.10
+  #  container_name: pihole
+  #  restart: always
+  #  environment:
+  #    - TZ=Europe/Warsaw
+  #    - WEBPASSWORD=${PIHOLE_WEBPASSWORD}
+  #    - PIHOLE_DNS_=8.8.8.8;8.8.4.4
+  #    - FTLCONF_LOCAL_IPV4=192.168.31.167
+  #    - DNSMASQ_LISTENING=all
+  #    - QUERY_LOGGING=false
+  #  volumes:
+  #    - /bkp/docker/pi-hole/pihole:/etc/pihole
+  #    - /bkp/docker/pi-hole/dnsmasq:/etc/dnsmasq.d
+  #  ports:
+  #    - "53:53/tcp"
+  #    - "53:53/udp"
+  #  networks:
+  #    - pihole
+  #  labels:
+  #    - "traefik.enable=true"
+  #    - "traefik.http.routers.pihole.rule=Host(`pihole.${DOMAIN}` || Host(`pihole.pub.${DOMAIN}`))"
+  #    - "traefik.http.services.pihole.loadbalancer.server.port=80"
+  #    - "traefik.http.routers.pihole.entrypoints=websecure"
+  #    - "traefik.http.routers.pihole.tls.certresolver=cloudflare"
+  #    - "traefik.http.routers.pihole.middlewares=pihole-whitelist"
+  #    - "traefik.http.middlewares.pihole-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+
+  # rclone-mount-proton:
+  #   profiles: [prod]
+  #   image: mumiehub/rclone-mount:v1.69.1
+  #   container_name: rclone-mount-proton
+  #   restart: unless-stopped
+  #   cap_add:
+  #     - SYS_ADMIN
+  #   security_opt:
+  #     - "apparmor:unconfined"
+  #   volumes:
+  #     - "/bkp/docker/rclone/config-proton:/config"
+  #     - "/rclone/proton:/mnt/mediaefs:shared"
+  #     - /rclone/cache:/cache
+  #   devices:
+  #     - /dev/fuse
+  #   environment:
+  #     - "RemotePath=protondrive:"
+  #     - "MountCommands=--read-only --allow-other --allow-non-empty --vfs-cache-mode minimal --vfs-cache-max-size 10G --vfs-cache-max-age 48h --dir-cache-time 2h --poll-interval 2m --buffer-size 16M --vfs-read-chunk-size 16M --vfs-read-chunk-size-limit 256M --transfers 2 --checkers 2 --attr-timeout 1s --log-level INFO"
+  #     - "ConfigName=rclone.conf"
+
+  # varnish-exporter:
+  #   profiles: [prod]
+  #   image: varnish-exporter:local
+  #   pull_policy: never
+  #   container_name: varnish-exporter
+  #   depends_on:
+  #     - varnish
+  #   networks:
+  #     - monitoring
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
+  #   command:
+  #     - "-docker-container-name=varnish"
+
+  # varnish:
+  #   profiles: [prod]
+  #   image: varnish:latest
+  #   container_name: varnish
+  #   restart: unless-stopped
+  #   networks:
+  #     - varnish
+  #     - koko-dashboard-ui
+  #   labels:
+  #     - "traefik.enable=true"
+  #     - "traefik.http.routers.cache.rule=Host(`cache.${DOMAIN}`) || Host(`test.pub.${DOMAIN}`)"
+  #     - "traefik.http.services.cache.loadbalancer.server.port=80"
+  #     - "traefik.http.routers.cache.entrypoints=websecure"
+  #     - "traefik.http.routers.cache.tls.certresolver=cloudflare"
+  #     - "traefik.http.routers.cache.middlewares=cache-whitelist"
+  #     - "traefik.http.middlewares.cache-whitelist.ipwhitelist.sourcerange=${WHITELIST_IP}"
+  #   tmpfs:
+  #     - /var/lib/varnish/varnishd:exec
+  #   volumes:
+  #     - /bkp/docker/varnish/default.vcl:/etc/varnish/default.vcl:ro
+  #   command: >
+  #     varnishd
+  #     -F
+  #     -a :80
+  #     -T :6082
+  #     -f /etc/varnish/default.vcl
+  #     -s malloc,512m

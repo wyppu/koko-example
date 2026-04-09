@@ -1,0 +1,9 @@
+---
+- hosts:
+    - kokos
+  gather_facts: true
+  become: true
+  roles:
+    - base
+    - koko
+    - shared

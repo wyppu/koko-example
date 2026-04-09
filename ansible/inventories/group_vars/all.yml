@@ -1,0 +1,16 @@
+---
+user_name: nahuel
+
+base_apt_packages:
+  - zsh
+  - network-manager
+  - nmon
+  - net-tools
+  - git
+  - curl
+
+brew_packages:
+  - istioctl
+  - cilium-cli
+  - helm
+  - terraform-docs

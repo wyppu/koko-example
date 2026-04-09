@@ -1,0 +1,19 @@
+version: 2
+
+updates:
+  - package-ecosystem: "docker-compose"
+    directory: "/docker/apps"
+    patterns: ["*"]
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "opentofu"
+    directories:
+      - "/tofu/cloudflare"
+      - "/tofu/ovh"
+      - "/tofu/proxmox_base"
+      - "/tofu/proxmox"
+    patterns: ["*"]
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "16:00"

@@ -1,0 +1,8 @@
+---
+- hosts:
+    - k3s
+  gather_facts: true
+  become: true
+  roles:
+    - base
+    - k3s

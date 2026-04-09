@@ -1,0 +1,39 @@
+---
+- name: Install Homebrew dependencies
+  apt:
+    name:
+      - build-essential
+      - procps
+      - curl
+      - file
+      - git
+    state: present
+    update_cache: yes
+
+- name: Check if Homebrew is already installed
+  stat:
+    path: /home/linuxbrew/.linuxbrew/bin/brew
+  register: brew_check
+
+- name: Install Homebrew
+  become: false
+  shell: |
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  environment:
+    NONINTERACTIVE: "1"
+  when: not brew_check.stat.exists
+
+- name: Add Homebrew to PATH
+  become: false
+  lineinfile:
+    path: "/home/{{ user_name }}/.zshrc"
+    line: 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"'
+    state: present
+
+- name: Install all brew packages
+  become: false
+  community.general.homebrew:
+    name: "{{ brew_packages | default([]) }}"
+    state: present
+  environment:
+    PATH: "/home/linuxbrew/.linuxbrew/bin:{{ ansible_env.PATH }}"
