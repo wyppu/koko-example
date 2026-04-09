@@ -333,7 +333,7 @@ services:
   ### Networking ###
   traefik:
     profiles: [prod, dev]
-    image: traefik:v3.6.12
+    image: traefik:v3.6.13
     container_name: traefik
     restart: always
     environment:
