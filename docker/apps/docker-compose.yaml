@@ -615,7 +615,7 @@ services:
 
   openclaw:
     profiles: [prod, dev]
-    image: ghcr.io/openclaw/openclaw:2026.4.5
+    image: ghcr.io/openclaw/openclaw:2026.5.7
     container_name: openclaw
     restart: unless-stopped
     init: true
